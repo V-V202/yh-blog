@@ -943,7 +943,7 @@ var BY_KEY = 'yh_by_name';
 function rememberName(v){ try{ localStorage.setItem(BY_KEY, (v || '').trim()); }catch(e){} }
 function setByName(v){ rememberName(v); }
 function rawName(){
-  if(YH.isAdmin()) return YH.name();
+  try{ if(window.YH && YH.isAdmin && YH.isAdmin()) return YH.name(); }catch(e){}
   var v = '';
   try{ v = localStorage.getItem(BY_KEY) || ''; }catch(e){}
   return v.trim();
