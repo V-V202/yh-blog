@@ -1318,6 +1318,7 @@ function viewMusic(){
 
   var shUp = document.getElementById('shUp');
   if(shUp) shUp.addEventListener('click', function(){
+    if(window.__shBusy){ shStat.textContent = '上一批还在上传，等它完成再选。'; return; }
     if(!ghCfg().token){
       openCfg('要上传到共享曲库，先填一次 GitHub 令牌：只需要这个仓库的 Contents 读写权限。');
       shStat.textContent = '先完成「共享设置」。';
@@ -1342,10 +1343,15 @@ function viewMusic(){
           return uploadShared(f, title, function(msg){ shStat.textContent = msg; }).then(function(){ done++; });
         });
       });
+      window.__shBusy = true;
       chain.then(function(){
+        window.__shBusy = false;
         shStat.textContent = '已发布 ' + done + ' 首到共享曲库。';
         refreshShared();
-      }).catch(function(e){ shStat.textContent = '上传失败：' + (e.message || e); });
+      }).catch(function(e){
+        window.__shBusy = false;
+        shStat.textContent = '上传失败：' + (e.message || e);
+      });
     });
   });
 
