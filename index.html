@@ -1011,7 +1011,7 @@ function loadSharedList(cb){
     return r.json().then(function(j){ cb(null, (j && j.tracks) || []); });
   }).catch(function(e){ cb(e || new Error('网络读取失败'), []); });
 }
-function putSharedIndex(mutate, msg){
+function putSharedIndex(mutate, msg, retry){
   var c = ghCfg();
   return ghApi('GET', 'music/index.json?ref=' + encodeURIComponent(c.branch)).catch(function(){ return null; })
     .then(function(cur){
@@ -1027,6 +1027,10 @@ function putSharedIndex(mutate, msg){
         branch: c.branch,
         sha: sha || undefined
       });
+    })
+    .catch(function(e){
+      if(!retry && /冲突/.test((e && e.message) || '')) return putSharedIndex(mutate, msg, true);
+      throw e;
     });
 }
 function uploadShared(file, title, onStat){
@@ -1054,7 +1058,10 @@ function removeShared(track, onStat){
   onStat('移除《' + (track.t || track.f) + '》……');
   return ghApi('GET', 'music/' + track.f + '?ref=' + encodeURIComponent(c.branch)).catch(function(){ return null; })
     .then(function(cur){
-      if(cur && cur.sha) return ghApi('DELETE', 'music/' + track.f, { message: 'remove music: ' + (track.t || track.f), sha: cur.sha, branch: c.branch });
+      if(cur && cur.sha){
+        return ghApi('DELETE', 'music/' + track.f, { message: 'remove music: ' + (track.t || track.f), sha: cur.sha, branch: c.branch })
+          .catch(function(e){ if(!/找不到/.test((e && e.message) || '')) throw e; });
+      }
     })
     .then(function(){
       return putSharedIndex(function(list){ return list.filter(function(x){ return x.f !== track.f; }); }, 'remove music: ' + (track.t || track.f));
