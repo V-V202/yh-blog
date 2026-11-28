@@ -456,6 +456,7 @@ body.no-anim *,body.no-anim *::before,body.no-anim *::after{animation:none!impor
 .bkrow{display:flex;gap:8px;flex-wrap:wrap}
 .bkrow .addrowbtn{flex:1;min-width:112px;width:auto}
 /* ===== 共享曲库 ===== */
+.adm-only{display:none}
 .sec-h{display:flex;align-items:center;gap:12px;margin:34px 0 2px;font-size:11px;letter-spacing:.16em;color:var(--faint);text-transform:uppercase}
 .sec-h::after{content:'';flex:1;height:1px;background:var(--line)}
 .ghform{display:grid;gap:9px;margin:16px 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--card,#fff);backdrop-filter:blur(12px) saturate(1.12);-webkit-backdrop-filter:blur(12px) saturate(1.12)}
@@ -956,6 +957,7 @@ var musicFlash = '';
 
 var GH_DEF = { owner: 'V-V202', repo: 'yh-blog', branch: 'main' };
 
+function adminNow(){ try{ return !!(window.YH && YH.isAdmin && YH.isAdmin()); }catch(e){ return false; } }
 function ghCfg(){
   var c = {};
   try{ c = JSON.parse(localStorage.getItem('yh_gh_v1') || '{}') || {}; }catch(e){ c = {}; }
@@ -1065,15 +1067,13 @@ function viewMusic(){
   musicURLs.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
   musicURLs = []; musicRows = [];
 
-  var isAdmin = YH.isAdmin();
-
   app.innerHTML = '<div class="plain"><h1>音乐</h1>'
     + '<p class="lead">共享曲库放在这里，谁都能听；本机上传的歌只留在这台设备的浏览器里。</p>'
     + '<div class="sec-h">共享曲库</div>'
     + '<div class="upbar"><span class="tip" id="shTip">这里的歌公开可见，靠 GitHub 仓库保存，换设备也在</span>'
     + '<span class="upstat" id="shStat"></span>'
-    + (isAdmin ? '<button class="btn btn-main" id="shUp" type="button">＋ 上传到共享曲库</button>'
-        + '<button class="btn" id="shCfgBtn" type="button">共享设置</button>' : '')
+    + '<button class="btn btn-main adm-only" id="shUp" type="button">＋ 上传到共享曲库</button>'
+    + '<button class="btn adm-only" id="shCfgBtn" type="button">共享设置</button>'
     + '</div>'
     + '<div id="shCfg"></div>'
     + '<div class="mlist" id="shList"><p class="empty">正在读取共享曲库……</p></div>'
@@ -1206,7 +1206,7 @@ function viewMusic(){
         + '<span class="acts">'
         + '<button class="mbtn2 playbtn" type="button">播放</button>'
         + downloadHref(title, url)
-        + (YH.isAdmin() ? '<button class="mbtn2 del" type="button">移除</button>' : '')
+        + (adminNow() ? '<button class="mbtn2 del" type="button">移除</button>' : '')
         + '</span>';
       row.querySelector('.nm').addEventListener('click', function(){ row.querySelector('.playbtn').click(); });
       row.querySelector('.playbtn').addEventListener('click', function(){ playShared(url, id, title); });
@@ -1372,7 +1372,7 @@ function viewMusic(){
         + '<span class="acts">'
         + '<button class="mbtn2 playbtn" type="button">播放</button>'
         + downloadHref(it.name, url)
-        + ((YH.isAdmin() || owner) ? '<button class="mbtn2 del" type="button">删除</button>' : '')
+        + ((adminNow() || owner) ? '<button class="mbtn2 del" type="button">删除</button>' : '')
         + '</span>';
       row.querySelector('.nm').addEventListener('click', function(){ row.querySelector('.playbtn').click(); });
 
@@ -1402,6 +1402,12 @@ function viewMusic(){
   });
 
   refreshShared();
+
+  setTimeout(function(){
+    if(!adminNow()) return;
+    var nodes = document.querySelectorAll('.adm-only');
+    for(var i = 0; i < nodes.length; i++) nodes[i].classList.remove('adm-only');
+  }, 0);
 }
 
 /* ---- 相册 ---- */
