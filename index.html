@@ -1009,6 +1009,7 @@ function ghBases(){
   var c = ghCfg();
   var list = [];
   if(/\.github\.io$/i.test(location.hostname)) list.push('');
+  list.push('https://' + c.owner.toLowerCase() + '.github.io/' + c.repo + '/');
   list.push('https://cdn.jsdelivr.net/gh/' + c.owner + '/' + c.repo + '@' + c.branch + '/');
   list.push('https://raw.githubusercontent.com/' + c.owner + '/' + c.repo + '/' + c.branch + '/');
   return list;
