@@ -455,6 +455,15 @@ body.no-anim *,body.no-anim *::before,body.no-anim *::after{animation:none!impor
 .lbmeta a{color:var(--accent);text-decoration:none;margin-left:10px}
 .bkrow{display:flex;gap:8px;flex-wrap:wrap}
 .bkrow .addrowbtn{flex:1;min-width:112px;width:auto}
+/* ===== 共享曲库 ===== */
+.sec-h{display:flex;align-items:center;gap:12px;margin:34px 0 2px;font-size:11px;letter-spacing:.16em;color:var(--faint);text-transform:uppercase}
+.sec-h::after{content:'';flex:1;height:1px;background:var(--line)}
+.ghform{display:grid;gap:9px;margin:16px 0;padding:18px;border:1px solid var(--line);border-radius:12px;background:var(--card,#fff);backdrop-filter:blur(12px) saturate(1.12);-webkit-backdrop-filter:blur(12px) saturate(1.12)}
+.ghform label{font-size:10.5px;letter-spacing:.1em;color:var(--faint);margin-top:2px}
+.ghform input,.ghform textarea{width:100%;background:var(--field,#0d0d12);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:9px 11px;font-size:12.5px;font-family:inherit;outline:none;resize:vertical}
+.ghform input:focus,.ghform textarea:focus{border-color:rgba(185,168,255,.5)}
+.ghrow{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+@media(max-width:720px){.ghrow{grid-template-columns:1fr}}
 /* ===== 内容进场 ===== */
 @keyframes riseIn{from{opacity:0;transform:translate3d(0,16px,0)}to{opacity:1;transform:none}}
 .masthead h1{animation:riseIn .85s cubic-bezier(.22,.68,.35,1) backwards}
@@ -940,10 +949,115 @@ function rawName(){
 }
 function byName(){ return rawName() || '访客'; }
 
-/* ---- 音乐 ---- */
+/* ---- 音乐：共享曲库（GitHub 仓库） + 本机曲库 ---- */
 var musicURLs = [];
 var musicRows = [];
 var musicFlash = '';
+
+var GH_DEF = { owner: 'V-V202', repo: 'yh-blog', branch: 'main' };
+
+function ghCfg(){
+  var c = {};
+  try{ c = JSON.parse(localStorage.getItem('yh_gh_v1') || '{}') || {}; }catch(e){ c = {}; }
+  return {
+    owner: c.owner || GH_DEF.owner,
+    repo: c.repo || GH_DEF.repo,
+    branch: c.branch || GH_DEF.branch,
+    token: c.token || ''
+  };
+}
+function ghSave(patch){
+  var c = ghCfg();
+  for(var k in patch){ if(patch.hasOwnProperty(k)) c[k] = patch[k]; }
+  try{ localStorage.setItem('yh_gh_v1', JSON.stringify(c)); }catch(e){}
+  return c;
+}
+function ghRaw(p){
+  var c = ghCfg();
+  return 'https://raw.githubusercontent.com/' + c.owner + '/' + c.repo + '/' + c.branch + '/' + p;
+}
+function utf8b64(s){ return btoa(unescape(encodeURIComponent(s))); }
+function b64utf8(b){
+  b = String(b || '').replace(/\s/g, '');
+  try{ return decodeURIComponent(escape(atob(b))); }catch(e){ try{ return atob(b); }catch(e2){ return ''; } }
+}
+function ghApi(method, path, body){
+  var c = ghCfg();
+  if(!c.token) return Promise.reject(new Error('还没填 GitHub 令牌'));
+  return fetch('https://api.github.com/repos/' + c.owner + '/' + c.repo + '/contents/' + path, {
+    method: method,
+    headers: { 'Authorization': 'token ' + c.token, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined
+  }).then(function(r){
+    return r.json().catch(function(){ return {}; }).then(function(j){
+      if(!r.ok){
+        var m = (j && j.message) || ('HTTP ' + r.status);
+        if(r.status === 401) m = '令牌无效或已过期';
+        else if(r.status === 404) m = '仓库或分支找不到';
+        else if(r.status === 403) m = '令牌权限不够（需要 Contents: Read and write）';
+        else if(r.status === 409) m = '曲库索引冲突，刷新页面再试';
+        throw new Error(m);
+      }
+      return j;
+    });
+  });
+}
+function loadSharedList(cb){
+  fetch(ghRaw('music/index.json') + '?v=' + Date.now(), { cache: 'no-store' }).then(function(r){
+    if(r.status === 404){ cb(null, []); return; }
+    if(!r.ok) throw new Error('HTTP ' + r.status);
+    return r.json().then(function(j){ cb(null, (j && j.tracks) || []); });
+  }).catch(function(e){ cb(e || new Error('网络读取失败'), []); });
+}
+function putSharedIndex(mutate, msg){
+  var c = ghCfg();
+  return ghApi('GET', 'music/index.json?ref=' + encodeURIComponent(c.branch)).catch(function(){ return null; })
+    .then(function(cur){
+      var list = [], sha = '';
+      if(cur && cur.content){
+        sha = cur.sha;
+        try{ var j = JSON.parse(b64utf8(cur.content)); list = (j && j.tracks) || []; }catch(e){ list = []; }
+      }
+      list = mutate(list.slice()) || list;
+      return ghApi('PUT', 'music/index.json', {
+        message: msg || 'update music index',
+        content: utf8b64(JSON.stringify({ v: 1, tracks: list }, null, 2)),
+        branch: c.branch,
+        sha: sha || undefined
+      });
+    });
+}
+function uploadShared(file, title, onStat){
+  var c = ghCfg();
+  var ext = ((file.name || '').match(/\.[a-z0-9]{2,5}$/i) || ['.mp3'])[0].toLowerCase();
+  var fname = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6) + ext;
+  return new Promise(function(res, rej){
+    var fr = new FileReader();
+    fr.onload = function(){ res(String(fr.result).split(',')[1]); };
+    fr.onerror = function(){ rej(new Error('读取文件失败')); };
+    fr.readAsDataURL(file);
+  }).then(function(data){
+    onStat('上传《' + title + '》' + friendlySize(file.size) + ' ……');
+    return ghApi('PUT', 'music/' + fname, { message: 'add music: ' + title, content: data, branch: c.branch });
+  }).then(function(){
+    onStat('写入曲库索引……');
+    return putSharedIndex(function(list){
+      list.unshift({ f: fname, t: title, by: byName(), ts: Date.now(), size: file.size });
+      return list;
+    }, 'add music: ' + title);
+  });
+}
+function removeShared(track, onStat){
+  var c = ghCfg();
+  onStat('移除《' + (track.t || track.f) + '》……');
+  return ghApi('GET', 'music/' + track.f + '?ref=' + encodeURIComponent(c.branch)).catch(function(){ return null; })
+    .then(function(cur){
+      if(cur && cur.sha) return ghApi('DELETE', 'music/' + track.f, { message: 'remove music: ' + (track.t || track.f), sha: cur.sha, branch: c.branch });
+    })
+    .then(function(){
+      return putSharedIndex(function(list){ return list.filter(function(x){ return x.f !== track.f; }); }, 'remove music: ' + (track.t || track.f));
+    });
+}
 
 function viewMusic(){
   var prev = document.getElementById('audioEl');
@@ -951,8 +1065,19 @@ function viewMusic(){
   musicURLs.forEach(function(u){ try{ URL.revokeObjectURL(u); }catch(e){} });
   musicURLs = []; musicRows = [];
 
+  var isAdmin = YH.isAdmin();
+
   app.innerHTML = '<div class="plain"><h1>音乐</h1>'
-    + '<p class="lead">谁都可以上传想听的歌，管理员只能删不能替你挑。文件留在当前设备的浏览器里，不会传到任何服务器。</p>'
+    + '<p class="lead">共享曲库放在这里，谁都能听；本机上传的歌只留在这台设备的浏览器里。</p>'
+    + '<div class="sec-h">共享曲库</div>'
+    + '<div class="upbar"><span class="tip" id="shTip">这里的歌公开可见，靠 GitHub 仓库保存，换设备也在</span>'
+    + '<span class="upstat" id="shStat"></span>'
+    + (isAdmin ? '<button class="btn btn-main" id="shUp" type="button">＋ 上传到共享曲库</button>'
+        + '<button class="btn" id="shCfgBtn" type="button">共享设置</button>' : '')
+    + '</div>'
+    + '<div id="shCfg"></div>'
+    + '<div class="mlist" id="shList"><p class="empty">正在读取共享曲库……</p></div>'
+    + '<div class="sec-h">本机曲库</div>'
     + '<div class="upbar"><button class="btn btn-main" id="upAudio" type="button">＋ 上传音乐</button>'
     + '<input class="byin" id="byName" type="text" maxlength="12" placeholder="你的署名（可留空）" value="' + esc(rawName()) + '">'
     + '<span class="tip">支持 mp3 / m4a / wav / ogg / flac，单个不超过 80MB，可一次选多个</span>'
@@ -965,6 +1090,9 @@ function viewMusic(){
     + '<audio id="audioEl" preload="none"></audio></div></div>';
 
   var listEl = document.getElementById('mList');
+  var shList = document.getElementById('shList');
+  var shStat = document.getElementById('shStat');
+  var shCfgEl = document.getElementById('shCfg');
   var audio = document.getElementById('audioEl');
   var pName = document.getElementById('pName');
   var pPlay = document.getElementById('pPlay');
@@ -1040,6 +1168,152 @@ function viewMusic(){
     if(audio.dataset.sid) pName.textContent = '这首可能不是浏览器支持的音频格式，换一首试试。';
   });
 
+  /* ---- 共享曲库 ---- */
+  function playShared(url, id, title){
+    var same = audio.dataset.sid === id;
+    if(same && !audio.paused && !audio.ended){ audio.pause(); return; }
+    if(!same){
+      audio.src = url;
+      audio.dataset.sid = id;
+      pFill.style.width = '0%';
+      pTime.textContent = '00:00 / 00:00';
+      pName.textContent = '载入中 · ' + title;
+    }
+    var pr = audio.play();
+    if(pr && pr.catch) pr.catch(function(){ pName.textContent = '这首可能不是浏览器支持的格式，换一首试试。'; });
+  }
+
+  function renderShared(err, tracks){
+    if(err){
+      shList.innerHTML = '<p class="empty">共享曲库读取失败：' + esc(err.message || String(err)) + '。点「共享设置」核对仓库名和分支。</p>';
+      return;
+    }
+    if(!tracks.length){
+      shList.innerHTML = '<p class="empty">共享曲库还是空的。点上面「上传到共享曲库」放首歌试试。</p>';
+      return;
+    }
+    shList.innerHTML = '';
+    tracks.forEach(function(t, i){
+      var title = t.t || t.f;
+      var url = ghRaw('music/' + t.f);
+      var id = 'sh:' + t.f;
+      var row = document.createElement('div');
+      row.className = 'mrow';
+      row.innerHTML = '<span class="idx">' + (i + 1) + '</span>'
+        + '<span class="nm" title="' + esc(title) + '">' + esc(title) + '</span>'
+        + (t.by ? '<span class="by">' + esc(t.by) + '</span>' : '')
+        + '<span class="sz">' + friendlySize(t.size || 0) + '</span>'
+        + '<span class="acts">'
+        + '<button class="mbtn2 playbtn" type="button">播放</button>'
+        + downloadHref(title, url)
+        + (YH.isAdmin() ? '<button class="mbtn2 del" type="button">移除</button>' : '')
+        + '</span>';
+      row.querySelector('.nm').addEventListener('click', function(){ row.querySelector('.playbtn').click(); });
+      row.querySelector('.playbtn').addEventListener('click', function(){ playShared(url, id, title); });
+
+      var del = row.querySelector('.mbtn2.del');
+      if(del) del.addEventListener('click', function(){
+        if(!confirm('从共享曲库移除《' + title + '》？文件会同时从仓库删除。')) return;
+        if(audio.dataset.sid === id){
+          try{ audio.pause(); }catch(e){}
+          audio.removeAttribute('src');
+          audio.load();
+          audio.dataset.sid = '';
+          idle();
+        }
+        del.disabled = true;
+        removeShared(t, function(msg){ shStat.textContent = msg; }).then(function(){
+          shStat.textContent = '已移除《' + title + '》。';
+          refreshShared();
+        }).catch(function(e){
+          del.disabled = false;
+          shStat.textContent = '移除失败：' + (e.message || e);
+        });
+      });
+
+      musicRows.push({ it: { id: id, name: title }, row: row, url: url });
+      shList.appendChild(row);
+    });
+  }
+
+  function refreshShared(){
+    shList.innerHTML = '<p class="empty">正在读取共享曲库……</p>';
+    loadSharedList(function(err, tracks){ renderShared(err, tracks); });
+  }
+
+  function openCfg(note){
+    var c = ghCfg();
+    shCfgEl.innerHTML = '<div class="ghform">'
+      + '<div class="tip">' + esc(note || '共享曲库就是仓库里的 music 目录。令牌只保存在这台设备的浏览器，不会发给别人。') + '</div>'
+      + '<label>仓库所有者 / 仓库名</label>'
+      + '<div class="ghrow"><input id="ghOwner" value="' + esc(c.owner) + '" placeholder="用户名">'
+      + '<input id="ghRepo" value="' + esc(c.repo) + '" placeholder="仓库名"></div>'
+      + '<label>分支</label><input id="ghBranch" value="' + esc(c.branch) + '" placeholder="main">'
+      + '<label>GitHub 令牌（Fine-grained，勾 Contents: Read and write）</label>'
+      + '<textarea id="ghToken" rows="3" placeholder="github_pat_… 或 ghp_…">' + esc(c.token) + '</textarea>'
+      + '<div class="bkrow"><button class="btn btn-main" id="ghSaveBtn" type="button">保存</button>'
+      + '<button class="btn" id="ghCloseBtn" type="button">收起</button>'
+      + '<button class="btn" id="ghClearBtn" type="button">清除令牌</button></div>'
+      + '<div class="tip">令牌相当于这个仓库的钥匙，公用电脑上别填；换设备要重新填一次。</div>'
+      + '</div>';
+
+    document.getElementById('ghSaveBtn').addEventListener('click', function(){
+      var owner = (document.getElementById('ghOwner').value || '').trim();
+      var repo = (document.getElementById('ghRepo').value || '').trim();
+      var branch = (document.getElementById('ghBranch').value || 'main').trim();
+      var token = (document.getElementById('ghToken').value || '').trim();
+      ghSave({ owner: owner || GH_DEF.owner, repo: repo || GH_DEF.repo, branch: branch || 'main', token: token });
+      shCfgEl.innerHTML = '';
+      shStat.textContent = token ? '设置已保存。' : '设置已保存，令牌还是空的。';
+      refreshShared();
+    });
+    document.getElementById('ghCloseBtn').addEventListener('click', function(){ shCfgEl.innerHTML = ''; });
+    document.getElementById('ghClearBtn').addEventListener('click', function(){
+      ghSave({ token: '' });
+      document.getElementById('ghToken').value = '';
+      shStat.textContent = '令牌已清除。';
+    });
+  }
+
+  var shUp = document.getElementById('shUp');
+  if(shUp) shUp.addEventListener('click', function(){
+    if(!ghCfg().token){
+      openCfg('要上传到共享曲库，先填一次 GitHub 令牌：只需要这个仓库的 Contents 读写权限。');
+      shStat.textContent = '先完成「共享设置」。';
+      return;
+    }
+    rememberName(by.value);
+    pickFiles('audio/*', true, function(files){
+      var good = [], bad = [];
+      files.forEach(function(f){
+        var okType = /^audio\//.test(f.type || '') || /\.(mp3|m4a|aac|wav|ogg|oga|flac|opus)$/i.test(f.name || '');
+        if(!okType) bad.push((f.name || '没名字') + '（不是音频）');
+        else if(f.size > 25 * 1024 * 1024) bad.push((f.name || '') + '（超过 25MB，GitHub 单文件不宜太大）');
+        else good.push(f);
+      });
+      if(bad.length) shStat.textContent = '已跳过：' + bad.slice(0, 2).join('、') + (bad.length > 2 ? ' 等' : '');
+      if(!good.length) return;
+      var done = 0;
+      var chain = Promise.resolve();
+      good.forEach(function(f){
+        chain = chain.then(function(){
+          var title = f.name.replace(/\.[a-z0-9]+$/i, '').slice(0, 60);
+          return uploadShared(f, title, function(msg){ shStat.textContent = msg; }).then(function(){ done++; });
+        });
+      });
+      chain.then(function(){
+        shStat.textContent = '已发布 ' + done + ' 首到共享曲库。';
+        refreshShared();
+      }).catch(function(e){ shStat.textContent = '上传失败：' + (e.message || e); });
+    });
+  });
+
+  var shCfgBtn = document.getElementById('shCfgBtn');
+  if(shCfgBtn) shCfgBtn.addEventListener('click', function(){
+    if(shCfgEl.innerHTML) shCfgEl.innerHTML = ''; else openCfg();
+  });
+
+  /* ---- 本机曲库 ---- */
   document.getElementById('upAudio').addEventListener('click', function(){
     rememberName(by.value);
     pickFiles('audio/*', true, function(files){
@@ -1081,7 +1355,7 @@ function viewMusic(){
   dbAll('audio').then(function(items){
     items.sort(function(a,b){ return (b.ts||0) - (a.ts||0); });
     if(!items.length){
-      listEl.innerHTML = '<p class="empty">还没有上传音乐。点上面按钮选几首歌吧。</p>';
+      listEl.innerHTML = '<p class="empty">还没有本机音乐。点上面按钮选几首歌吧。</p>';
       return;
     }
     listEl.innerHTML = '';
@@ -1103,17 +1377,7 @@ function viewMusic(){
       row.querySelector('.nm').addEventListener('click', function(){ row.querySelector('.playbtn').click(); });
 
       row.querySelector('.playbtn').addEventListener('click', function(){
-        var same = audio.dataset.sid === it.id;
-        if(same && !audio.paused && !audio.ended){ audio.pause(); return; }
-        if(!same){
-          audio.src = url;
-          audio.dataset.sid = it.id;
-          pFill.style.width = '0%';
-          pTime.textContent = '00:00 / 00:00';
-          pName.textContent = '载入中 · ' + it.name;
-        }
-        var pr = audio.play();
-        if(pr && pr.catch) pr.catch(function(){ pName.textContent = '这首可能不是浏览器支持的音频格式，换一首试试。'; });
+        playShared(url, it.id, it.name);
       });
 
       var delBtn = row.querySelector('.mbtn2.del');
@@ -1136,6 +1400,8 @@ function viewMusic(){
       listEl.appendChild(row);
     });
   });
+
+  refreshShared();
 }
 
 /* ---- 相册 ---- */
