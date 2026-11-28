@@ -1219,9 +1219,7 @@ function viewMusic(){
 
   function renderShared(err, tracks){
     if(err){
-      shList.innerHTML = '<p class="empty">共享曲库读取失败：' + esc(err.message || String(err))
-        + '。
-这一般是网络访问不到 GitHub 的文件服务器（移动网络、部分地区的 WiFi 常见），刷新或换网络再试；能开这个页面而读不到曲库，多半只是文件域名被拦。</p>';
+      shList.innerHTML = '<p class="empty">共享曲库读取失败：' + esc(err.message || String(err)) + '。<br>这一般是网络访问不到 GitHub 的文件服务器（移动网络、部分地区的 WiFi 常见），刷新或换网络再试；能开这个页面而读不到曲库，多半只是文件域名被拦。</p>';
       return;
     }
     if(!tracks.length){
