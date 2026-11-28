@@ -1004,12 +1004,39 @@ function ghApi(method, path, body){
     });
   });
 }
+var shBase = null;
+function ghBases(){
+  var c = ghCfg();
+  var list = [];
+  if(/\.github\.io$/i.test(location.hostname)) list.push('');
+  list.push('https://cdn.jsdelivr.net/gh/' + c.owner + '/' + c.repo + '@' + c.branch + '/');
+  list.push('https://raw.githubusercontent.com/' + c.owner + '/' + c.repo + '/' + c.branch + '/');
+  return list;
+}
+function baseJoin(base, p){ return base ? (base + p) : p; }
+function sharedURL(p){ return baseJoin(shBase === null ? ghBases()[0] : shBase, p); }
 function loadSharedList(cb){
-  fetch(ghRaw('music/index.json') + '?v=' + Date.now(), { cache: 'no-store' }).then(function(r){
-    if(r.status === 404){ cb(null, []); return; }
-    if(!r.ok) throw new Error('HTTP ' + r.status);
-    return r.json().then(function(j){ cb(null, (j && j.tracks) || []); });
-  }).catch(function(e){ cb(e || new Error('网络读取失败'), []); });
+  var bases = ghBases(), i = 0, lastErr = null;
+  function next(){
+    if(i >= bases.length){ cb(lastErr || new Error('网络读取失败'), []); return; }
+    var base = bases[i++];
+    var url = baseJoin(base, 'music/index.json') + '?v=' + Date.now();
+    fetch(url, { cache: 'no-store' }).then(function(r){
+      if(r.status === 404){ shBase = base; cb(null, []); return; }
+      if(!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json().then(function(j){ shBase = base; cb(null, (j && j.tracks) || []); });
+    }).catch(function(e){ lastErr = e; next(); });
+  }
+  next();
+}
+function loadSharedListApi(cb){
+  var c = ghCfg();
+  if(!c.token){ cb(new Error('no token'), []); return; }
+  ghApi('GET', 'music/index.json?ref=' + encodeURIComponent(c.branch)).then(function(j){
+    var list = [];
+    try{ list = (JSON.parse(b64utf8(j.content)) || {}).tracks || []; }catch(e){ list = []; }
+    cb(null, list);
+  }).catch(function(e){ cb(e, []); });
 }
 function putSharedIndex(mutate, msg, retry){
   var c = ghCfg();
@@ -1192,7 +1219,9 @@ function viewMusic(){
 
   function renderShared(err, tracks){
     if(err){
-      shList.innerHTML = '<p class="empty">共享曲库读取失败：' + esc(err.message || String(err)) + '。点「共享设置」核对仓库名和分支。</p>';
+      shList.innerHTML = '<p class="empty">共享曲库读取失败：' + esc(err.message || String(err))
+        + '。
+这一般是网络访问不到 GitHub 的文件服务器（移动网络、部分地区的 WiFi 常见），刷新或换网络再试；能开这个页面而读不到曲库，多半只是文件域名被拦。</p>';
       return;
     }
     if(!tracks.length){
@@ -1202,7 +1231,7 @@ function viewMusic(){
     shList.innerHTML = '';
     tracks.forEach(function(t, i){
       var title = t.t || t.f;
-      var url = ghRaw('music/' + t.f);
+      var url = sharedURL('music/' + t.f);
       var id = 'sh:' + t.f;
       var row = document.createElement('div');
       row.className = 'mrow';
@@ -1245,7 +1274,14 @@ function viewMusic(){
 
   function refreshShared(){
     shList.innerHTML = '<p class="empty">正在读取共享曲库……</p>';
-    loadSharedList(function(err, tracks){ renderShared(err, tracks); });
+    if(ghCfg().token){
+      loadSharedListApi(function(err, tracks){
+        if(!err){ renderShared(null, tracks); return; }
+        loadSharedList(function(e2, t2){ renderShared(e2, t2); });
+      });
+    } else {
+      loadSharedList(function(err, tracks){ renderShared(err, tracks); });
+    }
   }
 
   function openCfg(note){
